@@ -1,0 +1,271 @@
+basePath: /api/v1
+definitions:
+  handlers.DepositRequest:
+    properties:
+      amount:
+        type: number
+      currency:
+        type: string
+    required:
+    - amount
+    - currency
+    type: object
+  handlers.ExchangeRequest:
+    properties:
+      amount:
+        type: number
+      from_currency:
+        type: string
+      to_currency:
+        type: string
+    required:
+    - amount
+    - from_currency
+    - to_currency
+    type: object
+  handlers.LoginRequest:
+    properties:
+      password:
+        type: string
+      username:
+        type: string
+    required:
+    - password
+    - username
+    type: object
+  handlers.RegisterRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+      username:
+        type: string
+    required:
+    - email
+    - password
+    - username
+    type: object
+  handlers.WithdrawRequest:
+    properties:
+      amount:
+        type: number
+      currency:
+        type: string
+    required:
+    - amount
+    - currency
+    type: object
+info:
+  contact: {}
+  description: REST API для управления кошельком и обмена валют
+  title: GW Currency Wallet API
+  version: "1.0"
+paths:
+  /balance:
+    get:
+      description: Возвращает текущий баланс пользователя по всем валютам
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'balance: { USD: float, RUB: float, EUR: float }'
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: 'error: unauthorized'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get user balance
+      tags:
+      - wallet
+  /exchange:
+    post:
+      consumes:
+      - application/json
+      description: Обмен валют по актуальному курсу (используется кэш с коротким TTL)
+      parameters:
+      - description: Exchange request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.ExchangeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'message: Exchange successful, exchanged_amount: number, new_balance:
+            { USD: float, RUB: float, EUR: float }'
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: Insufficient funds or invalid currencies'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Exchange currencies
+      tags:
+      - exchange
+  /exchange/rates:
+    get:
+      description: Получение актуальных курсов валют из внешнего gRPC сервиса
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'rates: { USD: float, RUB: float, EUR: float }'
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 'error: Failed to retrieve exchange rates'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get exchange rates
+      tags:
+      - exchange
+  /login:
+    post:
+      consumes:
+      - application/json
+      description: Авторизация пользователя и выдача JWT токена
+      parameters:
+      - description: Login request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'token: JWT_TOKEN'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: 'error: Invalid username or password'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: User login
+      tags:
+      - auth
+  /register:
+    post:
+      consumes:
+      - application/json
+      description: Регистрация нового пользователя
+      parameters:
+      - description: Register request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.RegisterRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: 'message: User registered successfully'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: 'error: Username or email already exists'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: User registration
+      tags:
+      - auth
+  /wallet/deposit:
+    post:
+      consumes:
+      - application/json
+      description: Пополнение счёта; проверяются валюта и положительная сумма
+      parameters:
+      - description: Deposit request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.DepositRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'message: Account topped up successfully, new_balance: { USD:
+            float, RUB: float, EUR: float }'
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: Invalid amount or currency'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Deposit funds
+      tags:
+      - wallet
+  /wallet/withdraw:
+    post:
+      consumes:
+      - application/json
+      description: Вывод средств; проверяются валюта, сумма и достаточность средств
+      parameters:
+      - description: Withdraw request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.WithdrawRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'message: Withdrawal successful, new_balance: { USD: float,
+            RUB: float, EUR: float }'
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: Insufficient funds or invalid amount'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Withdraw funds
+      tags:
+      - wallet
+securityDefinitions:
+  BearerAuth:
+    description: 'Введите токен в формате: Bearer {JWT_TOKEN}'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

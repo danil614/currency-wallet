@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: exchanger_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: currency-wallet
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    networks: [ backend ]
+    restart: unless-stopped
+
+  exchanger:
+    build:
+      context: .
+      dockerfile: ./gw-exchanger/Dockerfile
+    container_name: gw-exchanger
+    depends_on:
+      - db
+    env_file:
+      - ./gw-exchanger/config.env
+    ports:
+      - "50051:50051"
+    networks: [ backend ]
+    restart: unless-stopped
+
+  wallet:
+    build:
+      context: .
+      dockerfile: ./gw-currency-wallet/Dockerfile
+    container_name: gw-currency-wallet
+    depends_on:
+      - exchanger
+    env_file:
+      - ./gw-currency-wallet/config.env
+    ports:
+      - "8080:8080"
+    networks: [ backend ]
+    restart: unless-stopped
+
+volumes:
+  db_data:
+
+networks:
+  backend:
