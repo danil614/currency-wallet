@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -15,6 +16,10 @@ type Config struct {
 	JWTSecret    string
 	TokenTTL     time.Duration
 	RateCacheTTL time.Duration
+
+	// Kafka
+	KafkaBrokers []string
+	KafkaTopic   string
 
 	LogLevel slog.Level
 }
@@ -30,14 +35,19 @@ func Load(path string) (*Config, error) {
 		JWTSecret:    getEnv("JWT_SECRET", "secret"),
 		TokenTTL:     mustParseDuration(getEnv("TOKEN_TTL", "15m")),
 		RateCacheTTL: mustParseDuration(getEnv("RATE_CACHE_TTL", "30s")),
+		KafkaBrokers: strings.Split(getEnv("KAFKA_BROKERS", "localhost:9092"), ","),
+		KafkaTopic:   getEnv("KAFKA_TOPIC", "wallet-transfers"),
 	}
 
-	switch getEnv("LOG_LEVEL", "info") {
-	case "debug":
+	logLevel := getEnv("LOG_LEVEL", "INFO")
+	switch strings.ToUpper(logLevel) {
+	case "DEBUG":
 		cfg.LogLevel = slog.LevelDebug
-	case "warn":
+	case "INFO":
+		cfg.LogLevel = slog.LevelInfo
+	case "WARN":
 		cfg.LogLevel = slog.LevelWarn
-	case "error":
+	case "ERROR":
 		cfg.LogLevel = slog.LevelError
 	default:
 		cfg.LogLevel = slog.LevelInfo

@@ -9,6 +9,7 @@ import (
 	"gw-currency-wallet/internal/handlers"
 	"gw-currency-wallet/internal/middlewares"
 	"gw-currency-wallet/internal/storages/postgres"
+	"kafka-broker/broker/kafka"
 	"log/slog"
 	"net/http"
 	"os"
@@ -38,6 +39,8 @@ func main() {
 	cfg, _ := config.Load(*envPath)
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(log)
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -54,6 +57,10 @@ func main() {
 		return
 	}
 
+	// Создаем Kafka producer
+	producer := kafka.NewProducer(cfg.KafkaBrokers, cfg.KafkaTopic, log)
+	defer producer.Close()
+
 	// Gin
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -66,7 +73,7 @@ func main() {
 	)
 
 	authH := &handlers.Auth{Store: store, JWTSecret: cfg.JWTSecret, TokenTTL: cfg.TokenTTL}
-	walletH := &handlers.Wallet{Store: store, ExgCli: exg}
+	walletH := &handlers.Wallet{Store: store, ExgCli: exg, Producer: producer, Logger: log}
 
 	v1 := r.Group("/api/v1")
 	v1.POST("/register", authH.Register)

@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -32,12 +33,15 @@ func Load(path string) (*Config, error) {
 		PGDB:       getEnv("PG_DB", "currency-wallet"),
 	}
 
-	switch getEnv("LOG_LEVEL", "info") {
-	case "debug":
+	logLevel := getEnv("LOG_LEVEL", "INFO")
+	switch strings.ToUpper(logLevel) {
+	case "DEBUG":
 		cfg.LogLevel = slog.LevelDebug
-	case "warn":
+	case "INFO":
+		cfg.LogLevel = slog.LevelInfo
+	case "WARN":
 		cfg.LogLevel = slog.LevelWarn
-	case "error":
+	case "ERROR":
 		cfg.LogLevel = slog.LevelError
 	default:
 		cfg.LogLevel = slog.LevelInfo

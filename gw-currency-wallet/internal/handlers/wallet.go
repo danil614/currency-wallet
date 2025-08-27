@@ -1,12 +1,18 @@
 package handlers
 
 import (
+	"context"
+	"github.com/google/uuid"
 	"gw-currency-wallet/internal/grpc/exchanger"
 	"gw-currency-wallet/internal/storages"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	kafkaproducer "kafka-broker/broker/kafka"
 )
 
 var allowed = map[string]struct{}{"USD": {}, "RUB": {}, "EUR": {}}
@@ -18,9 +24,22 @@ func normalizeCur(cur string) (string, bool) {
 }
 
 type Wallet struct {
-	Store  storages.Storage
-	ExgCli *exchanger.Client
+	Store    storages.Storage
+	ExgCli   *exchanger.Client
+	Producer *kafkaproducer.Producer
+	Logger   *slog.Logger
 }
+
+// TransactionType для типа операции
+type TransactionType string
+
+const (
+	TransactionDeposit  TransactionType = "DEPOSIT"
+	TransactionWithdraw TransactionType = "WITHDRAW"
+)
+
+// LargeTransactionThreshold Минимальная сумма для отправки в Kafka
+const LargeTransactionThreshold = 30000
 
 func getUID(c *gin.Context) int64 { return c.GetInt64("userID") }
 
@@ -119,16 +138,38 @@ func (w *Wallet) Deposit(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid amount or currency"})
 		return
 	}
+
 	cur, ok := normalizeCur(req.Currency)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid amount or currency"})
 		return
 	}
-	if err := w.Store.AddFunds(c, getUID(c), strings.ToLower(cur), req.Amount); err != nil {
+
+	userID := getUID(c)
+
+	// Выполняем операцию пополнения
+	if err := w.Store.AddFunds(c, userID, strings.ToLower(cur), req.Amount); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	nb, _ := w.Store.GetUserBalances(c, getUID(c))
+
+	// Если сумма больше порога, отправляем в Kafka
+	if req.Amount >= LargeTransactionThreshold {
+		transactionID := uuid.New().String()
+
+		// Логируем большую транзакцию
+		w.Logger.Info("Large deposit detected",
+			"user_id", userID,
+			"amount", req.Amount,
+			"currency", cur,
+			"transaction_id", transactionID)
+
+		// Отправляем в Kafka асинхронно, чтобы не блокировать ответ
+		go w.sendToKafka(c.Request.Context(), transactionID,
+			"", strconv.FormatInt(userID, 10), req.Amount, cur, TransactionDeposit)
+	}
+
+	nb, _ := w.Store.GetUserBalances(c, userID)
 	c.JSON(http.StatusOK, gin.H{
 		"message":     "Account topped up successfully",
 		"new_balance": nb,
@@ -158,16 +199,38 @@ func (w *Wallet) Withdraw(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Insufficient funds or invalid amount"})
 		return
 	}
+
 	cur, ok := normalizeCur(req.Currency)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Insufficient funds or invalid amount"})
 		return
 	}
-	if err := w.Store.Withdraw(c, getUID(c), strings.ToLower(cur), req.Amount); err != nil {
+
+	userID := getUID(c)
+
+	// Выполняем операцию вывода
+	if err := w.Store.Withdraw(c, userID, strings.ToLower(cur), req.Amount); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Insufficient funds or invalid amount"})
 		return
 	}
-	nb, _ := w.Store.GetUserBalances(c, getUID(c))
+
+	// Если сумма больше порога, отправляем в Kafka
+	if req.Amount >= LargeTransactionThreshold {
+		transactionID := uuid.New().String()
+
+		// Логируем большую транзакцию
+		w.Logger.Info("Large withdrawal detected",
+			"user_id", userID,
+			"amount", req.Amount,
+			"currency", cur,
+			"transaction_id", transactionID)
+
+		// Отправляем в Kafka асинхронно
+		go w.sendToKafka(c.Request.Context(), transactionID,
+			strconv.FormatInt(userID, 10), "", req.Amount, cur, TransactionWithdraw)
+	}
+
+	nb, _ := w.Store.GetUserBalances(c, userID)
 	c.JSON(http.StatusOK, gin.H{
 		"message":     "Withdrawal successful",
 		"new_balance": nb,
@@ -191,4 +254,38 @@ func (w *Wallet) Rates(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"rates": r})
+}
+
+// sendToKafka отправляет информацию о транзакции в Kafka
+func (w *Wallet) sendToKafka(ctx context.Context, transactionID, userID, toUserID string, amount float32, currency string, txType TransactionType) {
+	// Создаем контекст с таймаутом для отправки
+	sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Формируем сообщение
+	transfer := &kafkaproducer.TransferMessage{
+		TransactionID: transactionID,
+		FromWallet:    userID,
+		ToWallet:      toUserID,
+		Amount:        float64(amount),
+		Currency:      currency,
+		Timestamp:     time.Now(),
+		Type:          string(txType),
+	}
+
+	// Отправляем в Kafka
+	if err := w.Producer.SendTransfer(sendCtx, transfer); err != nil {
+		w.Logger.Error("Failed to send transaction to Kafka",
+			"error", err,
+			"transaction_id", transactionID,
+			"type", txType,
+			"amount", amount)
+		// Не прерываем основную операцию, если Kafka недоступна
+		// Можно добавить метрику или алерт
+	} else {
+		w.Logger.Debug("Transaction sent to Kafka",
+			"transaction_id", transactionID,
+			"type", txType,
+			"amount", amount)
+	}
 }

@@ -3,6 +3,7 @@ WORKDIR /app
 
 COPY ./gw-currency-wallet ./gw-currency-wallet
 COPY ./proto-exchange ./proto-exchange
+COPY ./kafka-broker ./kafka-broker
 
 WORKDIR /app/gw-currency-wallet
 
